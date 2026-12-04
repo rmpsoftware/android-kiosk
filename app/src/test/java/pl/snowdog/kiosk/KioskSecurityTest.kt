@@ -22,6 +22,7 @@ class KioskSecurityTest {
 
     @Test
     fun `compares scheme host and effective port exactly`() {
+        assertFalse(KioskSecurity.isAllowedUrl("about:blank", ""))
         assertTrue(
             KioskSecurity.isAllowedUrl(
                 "https://gast.example.com/kiosk?mode=scan",

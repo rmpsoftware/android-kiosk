@@ -10,7 +10,6 @@ import java.util.Calendar
 
 object RefreshScheduler {
     const val ACTION_REFRESH = "pl.snowdog.kiosk.ACTION_REFRESH"
-    const val DEFAULT_RELOAD_TIME = "02:00"
     const val PENDING_REFRESH_KEY = "PENDING_REFRESH"
     private const val REQ_CODE = 1001
 
@@ -23,9 +22,8 @@ object RefreshScheduler {
     }
 
     fun scheduleDailyRefresh(context: Context) {
-        val preferences = context.getSharedPreferences(context.getString(R.string.storage_key), Context.MODE_PRIVATE)
-        val time = preferences.getString(context.getString(R.string.reload_time), DEFAULT_RELOAD_TIME)
-        val (hour, minute) = parseReloadTime(time.orEmpty()) ?: (2 to 0)
+        val time = KioskSettingsStore(context).read().effective().reloadTime
+        val (hour, minute) = parseReloadTime(time) ?: (2 to 0)
         val cal = Calendar.getInstance().apply {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)

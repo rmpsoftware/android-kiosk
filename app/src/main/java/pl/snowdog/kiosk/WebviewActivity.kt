@@ -5,10 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +28,7 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.snackbar.Snackbar
 
@@ -39,45 +37,45 @@ class WebviewActivity : AppCompatActivity() {
     private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var reloadOnConnected: ReloadOnConnected
-    private lateinit var sharedPref: SharedPreferences
-    private var pin: String? = null
-    private var diagnosticMode: Boolean = false
-    private var allowedOrigin: String = ""
+    private lateinit var settingsStore: KioskSettingsStore
+    private lateinit var settings: KioskSettings
+    private var applyingPolicy = false
+    private val allowedOrigin get() = settings.allowedOrigin.orEmpty()
     private var printBridge: GuestRegistrationBridge? = null
     @Volatile private var bridgePageAllowed: Boolean = false
-    private val refreshReceiver = object : BroadcastReceiver() {
+    private val kioskReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            refreshIfPending()
+            when (intent.action) {
+                Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED -> applyPolicyChange()
+                RefreshScheduler.ACTION_REFRESH -> refreshIfPending()
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        sharedPref = getSharedPreferences(getString(R.string.storage_key), Context.MODE_PRIVATE)
-        val url = sharedPref.getString(getString(R.string.url_key), null)
-        pin = sharedPref.getString(getString(R.string.pin_key), null)
-        if (url.isNullOrBlank() || pin.isNullOrBlank()) {
-            finish()
-            return
-        }
+        settingsStore = KioskSettingsStore(this)
+        settings = settingsStore.read().effective()
         setContentView(R.layout.activity_webview)
-        diagnosticMode = sharedPref.getBoolean(getString(R.string.diagnostic_mode_key), false)
-        allowedOrigin = KioskSecurity.normalizeHttpsOrigin(
-            sharedPref.getString(getString(R.string.allowed_origin_key), KioskSecurity.originOf(url))
-        ) ?: ""
 
         webView = findViewById(R.id.webView)
         swipeRefreshLayout = findViewById(R.id.swipe_refresh_layout)
-        reloadOnConnected = ReloadOnConnected(webView)
         onBackPressedDispatcher.addCallback(this) {
-            if (webView.canGoBack()) webView.goBack()
+            if (!applyingPolicy && webView.canGoBack()) webView.goBack()
         }
         showInFullScreen(findViewById(R.id.root))
-        sharedPref.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
-        setupWebView(url)
-        requestCameraPermission()
-        listenToConnectionChange()
-        initSwipe()
+        settings.applyVolume(this)
+        settingsStore.preferences.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
+        if (settings.canOpenUrl) {
+            setupWebView(settings.url)
+            reloadOnConnected = ReloadOnConnected(webView)
+            reloadOnConnected.onActivityCreate(this)
+            requestCameraPermission()
+            initSwipe()
+        } else {
+            swipeRefreshLayout.isVisible = false
+            findViewById<View>(R.id.configurationError).isVisible = true
+        }
 
         RefreshScheduler.scheduleDailyRefresh(this)
         findViewById<View>(R.id.fab).setOnClickListener {
@@ -87,29 +85,42 @@ class WebviewActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (!::webView.isInitialized) return
         ContextCompat.registerReceiver(
             this,
-            refreshReceiver,
-            IntentFilter(RefreshScheduler.ACTION_REFRESH),
+            kioskReceiver,
+            IntentFilter(RefreshScheduler.ACTION_REFRESH).apply {
+                addAction(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        refreshIfPending()
+        if (!applyPolicyChange()) refreshIfPending()
     }
 
     override fun onStop() {
-        if (::webView.isInitialized) unregisterReceiver(refreshReceiver)
+        unregisterReceiver(kioskReceiver)
         super.onStop()
     }
 
+    private fun applyPolicyChange(): Boolean {
+        if (applyingPolicy) return true
+        if (settingsStore.read().effective() == settings) return false
+        applyingPolicy = true
+        closePrintBridge()
+        webView.stopLoading()
+        recreate()
+        return true
+    }
+
     private fun refreshIfPending() {
-        if (sharedPref.getBoolean(RefreshScheduler.PENDING_REFRESH_KEY, false)) {
-            sharedPref.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
+        val preferences = settingsStore.preferences
+        if (preferences.getBoolean(RefreshScheduler.PENDING_REFRESH_KEY, false)) {
+            preferences.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
             reloadSite()
         }
     }
 
     private fun reloadSite() {
+        if (applyingPolicy || !::reloadOnConnected.isInitialized) return
         if (reloadOnConnected.isNetworkAvailable()){
             webView.stopLoading()
             webView.reload()
@@ -134,6 +145,11 @@ class WebviewActivity : AppCompatActivity() {
     }
 
     private fun showDialog() {
+        if (applyingPolicy) return
+        if (settings.pin.isEmpty()) {
+            Snackbar.make(findViewById(R.id.root), R.string.settings_pin_unavailable, Snackbar.LENGTH_LONG).show()
+            return
+        }
         val builder = AlertDialog.Builder(this)
         builder.setTitle(R.string.dialog_title)
         val input = EditText(this)
@@ -143,7 +159,8 @@ class WebviewActivity : AppCompatActivity() {
         builder.setNegativeButton(android.R.string.cancel, null)
         val dialog = builder.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (input.text.toString() == pin) {
+            val currentPin = settingsStore.read().effective().pin
+            if (!applyingPolicy && currentPin.isNotEmpty() && input.text.toString() == currentPin) {
                 RefreshScheduler.cancel(this)
                 setResult(RESULT_OK)
                 dialog.dismiss()
@@ -155,40 +172,52 @@ class WebviewActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        printBridge?.shutdown()
-        if (::webView.isInitialized) {
-            webView.removeJavascriptInterface(GuestRegistrationBridge.INTERFACE_NAME)
-            reloadOnConnected.onActivityDestroy()
-        }
+        closePrintBridge()
+        if (::reloadOnConnected.isInitialized) reloadOnConnected.onActivityDestroy()
         super.onDestroy()
     }
 
-    private fun listenToConnectionChange() = reloadOnConnected.onActivityCreate(this)
+    private fun closePrintBridge() {
+        bridgePageAllowed = false
+        printBridge?.shutdown()
+        printBridge = null
+        webView.removeJavascriptInterface(GuestRegistrationBridge.INTERFACE_NAME)
+    }
 
     private fun setupWebView(url: String) {
-        val bridgeConfig = loadBridgeConfig()
-        webView.removeJavascriptInterface(GuestRegistrationBridge.INTERFACE_NAME)
-        if (!diagnosticMode && bridgeConfig != null) {
-            printBridge = GuestRegistrationBridge(webView, bridgeConfig) { bridgePageAllowed }
-            webView.addJavascriptInterface(printBridge!!, GuestRegistrationBridge.INTERFACE_NAME)
+        if (settings.useNativeBridge && settings.validPrinterConfig) {
+            val bridgeConfig = GuestRegistrationKioskConfig(
+                allowedOrigin = allowedOrigin,
+                kioskToken = settings.token,
+                locationId = settings.location,
+                deviceName = settings.deviceName.ifBlank { Build.MODEL },
+                printerHost = settings.printerHost,
+                printerPort = settings.printerPort,
+            )
+            val bridge = GuestRegistrationBridge(webView, bridgeConfig) { bridgePageAllowed }
+            printBridge = bridge
+            webView.addJavascriptInterface(bridge, GuestRegistrationBridge.INTERFACE_NAME)
         }
         webView.webViewClient = object : WebViewClient() {
 
             @Suppress("DEPRECATION")
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                if (diagnosticMode) return false
+                if (applyingPolicy) return true
+                if (settings.unsafeMode) return false
                 return !KioskSecurity.isAllowedUrl(url, allowedOrigin)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                if (diagnosticMode) return false
+                if (applyingPolicy) return true
+                if (settings.unsafeMode) return false
                 return !KioskSecurity.isAllowedUrl(request?.url?.toString(), allowedOrigin)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                bridgePageAllowed = !diagnosticMode && KioskSecurity.isAllowedUrl(url, allowedOrigin)
-                if (!diagnosticMode && !bridgePageAllowed) {
+                val originAllowed = KioskSecurity.isAllowedUrl(url, allowedOrigin)
+                bridgePageAllowed = !applyingPolicy && settings.useNativeBridge && originAllowed
+                if (applyingPolicy || (!settings.unsafeMode && !originAllowed)) {
                     view?.stopLoading()
                     return
                 }
@@ -212,14 +241,14 @@ class WebviewActivity : AppCompatActivity() {
             }
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                if (diagnosticMode) handler?.proceed() else handler?.cancel()
+                if (!applyingPolicy && settings.unsafeMode) handler?.proceed() else handler?.cancel()
                 swipeRefreshLayout.isRefreshing = false
             }
         }
 
         webView.webChromeClient = object : WebChromeClient(){
             override fun onPermissionRequest(request: PermissionRequest?) {
-                val cameraAllowed = request != null &&
+                val cameraAllowed = !applyingPolicy && request != null &&
                     KioskSecurity.isAllowedUrl(request.origin?.toString(), allowedOrigin) &&
                     ContextCompat.checkSelfPermission(
                         this@WebviewActivity,
@@ -264,32 +293,6 @@ class WebviewActivity : AppCompatActivity() {
         webView.scrollBarStyle = WebView.SCROLLBARS_OUTSIDE_OVERLAY
         webView.isScrollbarFadingEnabled = false
         webView.loadUrl(url)
-    }
-
-    private fun loadBridgeConfig(): GuestRegistrationKioskConfig? {
-        if (allowedOrigin.isBlank()) return null
-        val token = sharedPref.getString(getString(R.string.kiosk_token_key), "")?.trim().orEmpty()
-        val locationId = sharedPref.getString(
-            getString(R.string.kiosk_location_key), ""
-        )?.trim().orEmpty()
-        val printerHost = sharedPref.getString(
-            getString(R.string.printer_host_key), ""
-        )?.trim().orEmpty()
-        val printerPort = sharedPref.getInt(getString(R.string.printer_port_key), 9100)
-        if (
-            token.length < 20 ||
-            locationId.isBlank() ||
-            !KioskSecurity.isValidPrinterHost(printerHost) ||
-            !KioskSecurity.isValidPrinterPort(printerPort)
-        ) return null
-        return GuestRegistrationKioskConfig(
-            allowedOrigin = allowedOrigin,
-            kioskToken = token,
-            locationId = locationId,
-            deviceName = Build.MODEL,
-            printerHost = printerHost,
-            printerPort = printerPort,
-        )
     }
 
     private fun requestCameraPermission() {

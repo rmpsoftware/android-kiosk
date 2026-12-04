@@ -21,6 +21,51 @@ Configure device restrictions, screen behavior and system update windows in Relu
 
 On the pilot device, verify launch after reboot, update over the installed version, PIN access, QR scanning, printing, and the daily page reload. Android can delay the reload on devices where exact alarms are unavailable.
 
+## Managed app configuration
+
+In Relution, add `software.rmp.kiosk` from the Relution App Store to the Android
+Enterprise policy under **Apps verwalten**. Open **Konfiguration** for the app
+and paste a JSON bundle into **Benutzerdefinierte App-Konfiguration**. If the
+app is distributed via Managed Google Play, Relution presents the same
+settings as fields in its editor. [Relution app configuration](https://hub.relution.io/docs/android-enterprise/policies/manage-apps/#json-konfiguration-f%C3%BCr-apk-apps)
+
+The following example provisions a WebView-only kiosk. Replace the sample URL
+and PIN before publishing the policy. Set a PIN in the policy for new devices
+that have no local PIN. The app requires a valid PIN before editing any
+managed configuration.
+
+```json
+{
+  "type": "BUNDLE",
+  "entries": {
+    "URL": { "type": "STRING", "value": "https://kiosk.example.org/reception" },
+    "PIN": { "type": "STRING", "value": "048291" },
+    "ADVANCED_FEATURES_DISABLED": { "type": "BOOL", "value": true }
+  }
+}
+```
+
+| Key | JSON type | Purpose |
+| --- | --- | --- |
+| `URL` | `STRING` | Start page |
+| `PIN` | `STRING` | Numeric PIN for opening settings. A string preserves leading zeros |
+| `ALLOWED_ORIGIN` | `STRING` | Bare HTTPS origin. An empty value derives it from the effective URL |
+| `ADVANCED_FEATURES_DISABLED` | `BOOL` | Disable native guest registration and printing while enforcing HTTPS and the allowed origin |
+| `DIAGNOSTIC_MODE` | `BOOL` | Legacy Unsafe Mode. The WebView-only mode takes precedence |
+| `KIOSK_LOCATION`, `KIOSK_TOKEN`, `KIOSK_DEVICE_NAME` | `STRING` | Native guest registration settings. An empty device name uses the device model |
+| `PRINTER_HOST` | `STRING` | Address of the PDF-capable printer |
+| `PRINTER_PORT` | `INTEGER` | Printer port, defaults to 9100 |
+| `RELOAD_TIME` | `STRING` | Daily reload time as `HH:mm` |
+| `AUDIO_VOLUME` | `INTEGER` | Android media volume index, clamped to the device range |
+
+After entering the PIN, change a field and select **Open URL** to override
+its managed value on that device. A local override stays in effect through
+later policy changes. Clearing the overrides with **Lokale Überschreibungen
+zurücksetzen** and then **Open URL** reapplies the current policy. Fields that
+Relution leaves unset use the local settings or the app defaults. With a
+managed URL and no explicit managed or locally overridden origin, the app
+derives the allowed origin from the effective URL.
+
 ## Advanced configuration and printing function
 
 - allowed origin: the matching bare HTTPS origin, without a path
@@ -31,8 +76,10 @@ In normal mode the WebView rejects certificate errors and top-level navigation
 outside the configured origin. JavaScript can only pass a print-job UUID to the
 native printer bridge; the app downloads the PDF from the configured backend and
 validates its content type, signature and size before sending it to the configured
-printer. In Unsafe mode relaxes WebView TLS/origin checks but disables the native
-bridge completely.
+printer. **Erweiterte Funktionalität deaktivieren** removes the native bridge
+and the need for a token, location, device name or printer settings. It
+continues to enforce HTTPS and the configured origin. When selected on its own,
+**Unsafe Mode** relaxes TLS and origin checks and disables the native bridge.
 
 The app requests camera permission for QR scanning. A real device and printer are
 required to accept camera selection, offline/timeout behavior and raw-PDF printing.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction android:key="URL" android:title="@string/url_hint" android:restrictionType="string" />
+    <restriction android:key="PIN" android:title="@string/pin_hint" android:restrictionType="string" />
+    <restriction android:key="ALLOWED_ORIGIN" android:title="@string/allowed_origin_hint" android:restrictionType="string" />
+    <restriction android:key="ADVANCED_FEATURES_DISABLED" android:title="@string/advanced_features_disabled" android:restrictionType="bool" />
+    <restriction android:key="DIAGNOSTIC_MODE" android:title="@string/diagnostic_mode" android:restrictionType="bool" />
+    <restriction android:key="KIOSK_LOCATION" android:title="@string/kiosk_location_hint" android:restrictionType="string" />
+    <restriction android:key="KIOSK_DEVICE_NAME" android:title="@string/kiosk_device_name_hint" android:restrictionType="string" />
+    <restriction android:key="KIOSK_TOKEN" android:title="@string/kiosk_token_hint" android:restrictionType="string" />
+    <restriction android:key="PRINTER_HOST" android:title="@string/printer_host_hint" android:restrictionType="string" />
+    <restriction android:key="PRINTER_PORT" android:title="@string/printer_port_hint" android:restrictionType="integer" />
+    <restriction android:key="RELOAD_TIME" android:title="@string/reload_time_hint" android:restrictionType="string" />
+    <restriction android:key="AUDIO_VOLUME" android:title="@string/audio_volume_hint" android:restrictionType="integer" />
+</restrictions>

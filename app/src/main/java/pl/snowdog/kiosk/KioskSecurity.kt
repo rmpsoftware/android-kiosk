@@ -25,8 +25,10 @@ object KioskSecurity {
         return "${uri.scheme.lowercase()}://${uri.host.lowercase()}$port"
     }
 
-    fun isAllowedUrl(url: String?, allowedOrigin: String): Boolean =
-        originOf(url) == normalizeHttpsOrigin(allowedOrigin)
+    fun isAllowedUrl(url: String?, allowedOrigin: String): Boolean {
+        val origin = normalizeHttpsOrigin(allowedOrigin) ?: return false
+        return originOf(url) == origin
+    }
 
     fun isValidJobId(value: String): Boolean = jobIdPattern.matches(value)
 
