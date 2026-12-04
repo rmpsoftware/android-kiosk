@@ -1,13 +1,9 @@
 <resources>
     <string name="app_name">On-Board Kiosk</string>
-    <string name="not_device_owner">You are not device owner</string>
-    <string name="device_owner">You are admin!</string>
-    <string name="stop_lock_task">Stop lock</string>
-    <string name="start_lock_task">Open URL</string>
+    <string name="open_url">Open URL</string>
     <string name="url_hint">Enter URL&#8230;</string>
     <string name="storage_key">pl.snowdog.kios.storage</string>
     <string name="url_key">URL</string>
-    <string name="edit_key">EDIT</string>
     <string name="pin_key">PIN</string>
     <string name="dialog_title">Please enter the PIN</string>
     <string name="dialog_wrong">Wrong PIN</string>
@@ -15,12 +11,11 @@
     <string name="pin_hint">Enter PIN&#8230;</string>
     <string name="pin_wrong">PIN is not valid</string>
     <string name="pin_confirm_hint">PIN bestätigen&#8230;</string>
-    <string name="pin_reset_generation_key">PIN_RESET_GENERATION</string>
     <string name="pin_mismatch">PINs stimmen nicht überein</string>
-    <string name="autostart">AUTOSTART</string>
     <string name="audio_volume">AUDIO_VOLUME</string>
     <string name="reload_time">RELOAD_TIME</string>
     <string name="reload_time_hint">Reload Time HH:MM</string>
+    <string name="reload_time_wrong">Enter a time between 00:00 and 23:59.</string>
     <string name="allowed_origin_key">ALLOWED_ORIGIN</string>
     <string name="allowed_origin_hint">Erlaubte Web-Origin (HTTPS)</string>
     <string name="kiosk_token_key">KIOSK_TOKEN</string>
@@ -31,6 +26,7 @@
     <string name="printer_host_hint">Drucker-IP / Hostname</string>
     <string name="printer_port_key">PRINTER_PORT</string>
     <string name="printer_port_hint">Drucker-Port</string>
+    <string name="print_config_invalid">Kiosk-Token, Standort und Drucker-Konfiguration prüfen.</string>
     <string name="diagnostic_mode_key">DIAGNOSTIC_MODE</string>
     <string name="diagnostic_mode">Unsafe-Mode (Printerbridge deaktiviert)</string>
 </resources>

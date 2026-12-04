@@ -1,26 +1,31 @@
-// RefreshScheduler.kt
 package pl.snowdog.kiosk
 
 import android.app.AlarmManager
-import android.app.Dialog
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
-import java.text.SimpleDateFormat
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 object RefreshScheduler {
     const val ACTION_REFRESH = "pl.snowdog.kiosk.ACTION_REFRESH"
+    const val DEFAULT_RELOAD_TIME = "02:00"
+    const val PENDING_REFRESH_KEY = "PENDING_REFRESH"
     private const val REQ_CODE = 1001
 
-    fun scheduleDailyRefresh(context: Context, hour: Int = 2, minute: Int = 0) {
+    fun parseReloadTime(value: String): Pair<Int, Int>? {
+        val parts = value.split(':', limit = 3)
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        return if (hour in 0..23 && minute in 0..59) hour to minute else null
+    }
+
+    fun scheduleDailyRefresh(context: Context) {
+        val preferences = context.getSharedPreferences(context.getString(R.string.storage_key), Context.MODE_PRIVATE)
+        val time = preferences.getString(context.getString(R.string.reload_time), DEFAULT_RELOAD_TIME)
+        val (hour, minute) = parseReloadTime(time.orEmpty()) ?: (2 to 0)
         val cal = Calendar.getInstance().apply {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
@@ -32,36 +37,27 @@ object RefreshScheduler {
         }
 
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = PendingIntent.getBroadcast(
-            context,
-            REQ_CODE,
-            Intent(context, RefreshReceiver::class.java).setAction(ACTION_REFRESH),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE // FLAG_IMMUTABLE exists on API 23
-        )
-
-        // Exact + allowed in Doze (API 23+)
-        try {
-
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
-        }catch (e: SecurityException){
-            Log.println(Log.ERROR, null,e.message.toString())
+        val pendingIntent = refreshIntent(context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
+            try {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
+                return
+            } catch (e: SecurityException) {
+                Log.w("RefreshScheduler", "Exact alarm unavailable", e)
+            }
         }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pendingIntent)
     }
 
     fun cancel(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = PendingIntent.getBroadcast(
-            context,
-            REQ_CODE,
-            Intent(context, RefreshReceiver::class.java).setAction(ACTION_REFRESH),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        am.cancel(pi)
+        am.cancel(refreshIntent(context))
     }
 
-    fun formatMillisLegacy(timeInMillis: Long): String {
-        val sdf = SimpleDateFormat("HH:mm:ss dd-MM-yyyy", Locale.getDefault())
-        return sdf.format(Date(timeInMillis))
-    }
-
+    private fun refreshIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_CODE,
+        Intent(context, RefreshReceiver::class.java).setAction(ACTION_REFRESH),
+        PendingIntent.FLAG_IMMUTABLE
+    )
 }

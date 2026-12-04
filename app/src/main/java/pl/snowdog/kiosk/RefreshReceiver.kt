@@ -3,18 +3,16 @@ package pl.snowdog.kiosk
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.edit
 
 class RefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // Re-schedule for tomorrow first (handles DST)
-        setScheduler(context)
-
-        // Bring/notify activity to refresh
-        val i = Intent(context, WebviewActivity::class.java).apply {
-            action = RefreshScheduler.ACTION_REFRESH
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        RefreshScheduler.scheduleDailyRefresh(context)
+        val preferences = context.getSharedPreferences(context.getString(R.string.storage_key), Context.MODE_PRIVATE)
+        preferences.edit {
+            putBoolean(RefreshScheduler.PENDING_REFRESH_KEY, true)
         }
-        context.startActivity(i)
+        context.sendBroadcast(Intent(RefreshScheduler.ACTION_REFRESH).setPackage(context.packageName))
     }
 }
 

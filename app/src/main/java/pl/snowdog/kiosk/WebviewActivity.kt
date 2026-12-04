@@ -1,9 +1,7 @@
 package pl.snowdog.kiosk
 
 import android.app.AlertDialog
-import android.app.ComponentCaller
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -12,15 +10,9 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.http.SslError
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.os.UserManager
-import android.provider.Settings
-import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
 import android.webkit.SslErrorHandler
@@ -31,85 +23,88 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
-import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.edit
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.snackbar.Snackbar
-import pl.snowdog.kiosk.databinding.ActivityMainBinding
 
 
 class WebviewActivity : AppCompatActivity() {
     private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private lateinit var webView: WebView
     private lateinit var reloadOnConnected: ReloadOnConnected
-    private lateinit var adminComponentName: ComponentName
-    private lateinit var policyManager: DevicePolicyManager
-    private lateinit var mDevicePolicyManager: DevicePolicyManager
     private lateinit var sharedPref: SharedPreferences
-    private lateinit var binding: ActivityMainBinding
     private var pin: String? = null
     private var diagnosticMode: Boolean = false
     private var allowedOrigin: String = ""
     private var printBridge: GuestRegistrationBridge? = null
     @Volatile private var bridgePageAllowed: Boolean = false
+    private val refreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            refreshIfPending()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_webview)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-
-        val defaultUrl = "https://app.example.com/kiosk"
-        sharedPref =
-            getSharedPreferences(getString(R.string.storage_key), Context.MODE_PRIVATE) ?: return
-        val url = sharedPref.getString(getString(R.string.url_key), defaultUrl)
+        sharedPref = getSharedPreferences(getString(R.string.storage_key), Context.MODE_PRIVATE)
+        val url = sharedPref.getString(getString(R.string.url_key), null)
         pin = sharedPref.getString(getString(R.string.pin_key), null)
-        if (pin.isNullOrBlank()) {
-            // No PIN set (e.g. after a PIN reset): never fall back to a default PIN,
-            // send the user to the settings page instead.
-            sharedPref.edit(commit = true) { putBoolean(getString(R.string.edit_key), true) }
-            startActivity(Intent(applicationContext, MainActivity::class.java))
+        if (url.isNullOrBlank() || pin.isNullOrBlank()) {
             finish()
             return
         }
+        setContentView(R.layout.activity_webview)
         diagnosticMode = sharedPref.getBoolean(getString(R.string.diagnostic_mode_key), false)
         allowedOrigin = KioskSecurity.normalizeHttpsOrigin(
-            sharedPref.getString(getString(R.string.allowed_origin_key), null)
+            sharedPref.getString(getString(R.string.allowed_origin_key), KioskSecurity.originOf(url))
         ) ?: ""
 
-        initVars()
-        setKioskPolicies(isAdmin())
+        webView = findViewById(R.id.webView)
+        swipeRefreshLayout = findViewById(R.id.swipe_refresh_layout)
+        reloadOnConnected = ReloadOnConnected(webView)
+        onBackPressedDispatcher.addCallback(this) {
+            if (webView.canGoBack()) webView.goBack()
+        }
         showInFullScreen(findViewById(R.id.root))
-        setupWebView(url ?: defaultUrl)
+        sharedPref.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
+        setupWebView(url)
         requestCameraPermission()
         listenToConnectionChange()
         initSwipe()
 
-        RefreshScheduler.cancel(this.applicationContext)
-        setScheduler(this.applicationContext)
-
-
-
-        val fab: View = findViewById(R.id.fab)
-        fab.setOnClickListener {
+        RefreshScheduler.scheduleDailyRefresh(this)
+        findViewById<View>(R.id.fab).setOnClickListener {
             showDialog()
         }
-
-        if (intent?.action == RefreshScheduler.ACTION_REFRESH) {
-            reloadSite()
-        }
-
     }
 
-    override fun onNewIntent(intent: Intent, caller: ComponentCaller) {
-        super.onNewIntent(intent, caller)
+    override fun onStart() {
+        super.onStart()
+        if (!::webView.isInitialized) return
+        ContextCompat.registerReceiver(
+            this,
+            refreshReceiver,
+            IntentFilter(RefreshScheduler.ACTION_REFRESH),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        refreshIfPending()
+    }
 
-        if (intent.action == RefreshScheduler.ACTION_REFRESH){
+    override fun onStop() {
+        if (::webView.isInitialized) unregisterReceiver(refreshReceiver)
+        super.onStop()
+    }
+
+    private fun refreshIfPending() {
+        if (sharedPref.getBoolean(RefreshScheduler.PENDING_REFRESH_KEY, false)) {
+            sharedPref.edit { remove(RefreshScheduler.PENDING_REFRESH_KEY) }
             reloadSite()
         }
     }
@@ -121,8 +116,8 @@ class WebviewActivity : AppCompatActivity() {
             webView.evaluateJavascript("location.reload(true);", null)
             endRefreshWithTimeout()
         }else{
-            swipeRefreshLayout.isRefreshing = false;
-            Snackbar.make(binding.content, "No internet Connection", Snackbar.LENGTH_SHORT).show()
+            swipeRefreshLayout.isRefreshing = false
+            Snackbar.make(swipeRefreshLayout, "No internet connection", Snackbar.LENGTH_SHORT).show()
         }
     }
 
@@ -142,159 +137,30 @@ class WebviewActivity : AppCompatActivity() {
         val builder = AlertDialog.Builder(this)
         builder.setTitle(R.string.dialog_title)
         val input = EditText(this)
-        input.inputType = InputType.TYPE_CLASS_NUMBER
-        input.width = 0
+        input.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         builder.setView(input)
-
-        builder.setPositiveButton(android.R.string.yes) { _, _ ->
-            if (input.text.toString() == pin) {
-                RefreshScheduler.cancel(this.applicationContext)
-                goToHome()
-            } else {
-                Toast.makeText(
-                    applicationContext,
-                    R.string.dialog_wrong, Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-
+        builder.setPositiveButton(android.R.string.ok, null)
+        builder.setNegativeButton(android.R.string.cancel, null)
         val dialog = builder.show()
-        val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        button.isEnabled = false
-
-        input.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
-
-            override fun afterTextChanged(s: Editable) {
-                button.isEnabled = !TextUtils.isEmpty(s)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (input.text.toString() == pin) {
+                RefreshScheduler.cancel(this)
+                setResult(RESULT_OK)
+                dialog.dismiss()
+                finish()
+            } else {
+                input.error = getString(R.string.dialog_wrong)
             }
-        })
-    }
-
-    private fun goToHome() {
-        sharedPref.edit(commit = true) {
-            putBoolean(getString(R.string.edit_key), true)
         }
-        super.onBackPressed()
-    }
-
-    private fun setKeyGuardEnabled() {
-        mDevicePolicyManager.setKeyguardDisabled(adminComponentName, false)
-    }
-
-    private fun setAsHomeApp() {
-        val intentFilter = IntentFilter(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            addCategory(Intent.CATEGORY_DEFAULT)
-        }
-        mDevicePolicyManager.addPersistentPreferredActivity(
-            adminComponentName,
-            intentFilter,
-            ComponentName(packageName, MainActivity::class.java.name)
-        )
-    }
-
-    private fun setUserRestriction(restriction: String) =
-        mDevicePolicyManager.addUserRestriction(adminComponentName, restriction)
-
-    private fun enableStayOnWhilePluggedIn() =
-        mDevicePolicyManager.setGlobalSetting(
-            adminComponentName,
-            Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
-            (BatteryManager.BATTERY_PLUGGED_AC
-                    or BatteryManager.BATTERY_PLUGGED_USB
-                    or BatteryManager.BATTERY_PLUGGED_WIRELESS).toString()
-        )
-
-    private fun setRestrictions() {
-        setUserRestriction(UserManager.DISALLOW_SAFE_BOOT)
-        setUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
-        setUserRestriction(UserManager.DISALLOW_ADD_USER)
-        setUserRestriction(UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA)
-        setUserRestriction(UserManager.DISALLOW_ADJUST_VOLUME)
-        mDevicePolicyManager.setStatusBarDisabled(adminComponentName, true)
-    }
-
-    private fun setKioskPolicies(isAdmin: Boolean) {
-        if (isAdmin) {
-            setRestrictions()
-            enableStayOnWhilePluggedIn()
-            setAsHomeApp()
-            setKeyGuardEnabled()
-        }
-
-        setLockTask(isAdmin)
-        setImmersiveMode()
-    }
-
-    private fun setImmersiveMode() {
-        val flags = (View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
-        window.decorView.systemUiVisibility = flags
-    }
-
-    private fun setLockTask(isAdmin: Boolean) {
-        if (isAdmin) {
-            mDevicePolicyManager.setLockTaskPackages(
-                adminComponentName, arrayOf(packageName)
-            )
-        }
-        startLockTask()
-    }
-
-    private fun isAdmin() = mDevicePolicyManager.isDeviceOwnerApp(packageName)
-
-    override fun onResume() {
-        super.onResume()
-        setupKiosk()
-    }
-
-    override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack())
-            webView.goBack()
     }
 
     override fun onDestroy() {
         printBridge?.shutdown()
-        webView.removeJavascriptInterface(GuestRegistrationBridge.INTERFACE_NAME)
-        if (::reloadOnConnected.isInitialized)
+        if (::webView.isInitialized) {
+            webView.removeJavascriptInterface(GuestRegistrationBridge.INTERFACE_NAME)
             reloadOnConnected.onActivityDestroy()
-        super.onDestroy()
-    }
-
-    private fun setupKiosk() {
-        if (policyManager.isDeviceOwnerApp(packageName)) {
-            setupAutoStart()
-            stayAwake()
-            policyManager.setLockTaskPackages(adminComponentName, arrayOf(packageName))
         }
-        startLockTask()
-    }
-
-    private fun setupAutoStart() {
-        val intentFilter = IntentFilter(Intent.ACTION_MAIN)
-        intentFilter.addCategory(Intent.CATEGORY_HOME)
-        intentFilter.addCategory(Intent.CATEGORY_DEFAULT)
-        policyManager.addPersistentPreferredActivity(
-            adminComponentName,
-            intentFilter, ComponentName(packageName, WebviewActivity::class.java.name)
-        )
-        policyManager.setKeyguardDisabled(adminComponentName, true)
-    }
-
-    private fun stayAwake() {
-        policyManager.setGlobalSetting(
-            adminComponentName,
-            Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
-            (BatteryManager.BATTERY_PLUGGED_AC
-                    or BatteryManager.BATTERY_PLUGGED_USB
-                    or BatteryManager.BATTERY_PLUGGED_WIRELESS).toString()
-        )
+        super.onDestroy()
     }
 
     private fun listenToConnectionChange() = reloadOnConnected.onActivityCreate(this)
@@ -437,16 +303,6 @@ class WebviewActivity : AppCompatActivity() {
                 4101,
             )
         }
-    }
-
-    private fun initVars() {
-        webView = findViewById(R.id.webView)
-        swipeRefreshLayout = findViewById(R.id.swipe_refresh_layout)
-        reloadOnConnected = ReloadOnConnected(webView)
-        adminComponentName = MyDeviceAdminReceiver.getComponentName(this)
-        mDevicePolicyManager =
-            getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
     }
 
     private fun showInFullScreen(rootView: View) {
