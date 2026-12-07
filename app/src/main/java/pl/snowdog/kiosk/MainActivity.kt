@@ -34,7 +34,7 @@ class MainActivity : AppCompatActivity() {
 
     private val policyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            leaveInitialSetupIfProvisioned()
+            refreshManagedConfiguration()
         }
     }
 
@@ -59,8 +59,13 @@ class MainActivity : AppCompatActivity() {
         settingsAuthorized = savedInstanceState?.getBoolean(STATE_SETTINGS_AUTHORIZED) == true
         resetOverrides = savedInstanceState?.getBoolean(STATE_RESET_OVERRIDES) == true
         val settingsWereOpen = savedInstanceState?.getBoolean(STATE_SETTINGS_OPEN) == true
-        if (savedInstanceState == null || settingsWereOpen) {
-            if (settingsAuthorized || !settingsStore.read().requiresSettingsPin) showSettings() else openWebView()
+        if (savedInstanceState != null && !settingsWereOpen) return
+
+        val source = settingsStore.read()
+        if (!settingsAuthorized && source.requiresSettingsPin) {
+            openWebView()
+        } else {
+            showSettings(source)
         }
     }
 
@@ -70,7 +75,11 @@ class MainActivity : AppCompatActivity() {
             this, policyReceiver, IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        leaveInitialSetupIfProvisioned()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshManagedConfiguration()
     }
 
     override fun onStop() {
@@ -85,13 +94,18 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(STATE_RESET_OVERRIDES, resetOverrides)
     }
 
-    private fun leaveInitialSetupIfProvisioned() {
-        if (settingsOpen && !settingsAuthorized && settingsStore.read().requiresSettingsPin) {
+    private fun refreshManagedConfiguration() {
+        if (!settingsOpen) return
+
+        val source = settingsStore.read()
+        if (!settingsAuthorized && source.requiresSettingsPin) {
             openWebView()
+        } else {
+            showManagedValues(source)
         }
     }
 
-    private fun showSettings() {
+    private fun showSettings(source: KioskSettingsSource = settingsStore.read()) {
         settingsOpen = true
         if (!::binding.isInitialized) {
             binding = ActivityMainBinding.inflate(layoutInflater)
@@ -107,7 +121,7 @@ class MainActivity : AppCompatActivity() {
             initControls()
         }
         binding.root.visibility = View.VISIBLE
-        populateSettings()
+        populateSettings(source)
     }
 
     private fun initControls() {
@@ -138,8 +152,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun populateSettings() {
-        val source = settingsStore.read()
+    private fun populateSettings(source: KioskSettingsSource = settingsStore.read()) {
+        showManagedValues(source)
         formSettings = if (resetOverrides) source.copy(overrides = emptyMap()).effective() else source.effective()
         with(binding) {
             txtUrl.editText?.setText(formSettings.url)
@@ -161,6 +175,33 @@ class MainActivity : AppCompatActivity() {
             formVolume = (formSettings.audioVolume ?: current.toFloat()).coerceIn(0f, sbAudioVolume.valueTo)
             sbAudioVolume.value = formVolume
         }
+    }
+
+    private fun showManagedValues(source: KioskSettingsSource) = with(binding) {
+        val values = source.rawManaged
+        tvManagedConfiguration.isVisible = values.isNotEmpty()
+        tvManagedValues.isVisible = values.isNotEmpty()
+        tvManagedValues.text = buildList {
+            for (key in KioskSetting.entries) {
+                if (key.name !in values) continue
+                val rawValue = values[key.name]
+                val displayValue = when {
+                    rawValue == null || rawValue is String && rawValue.isBlank() ->
+                        getString(R.string.mdm_value_empty)
+                    key == KioskSetting.PIN || key == KioskSetting.KIOSK_TOKEN ->
+                        getString(R.string.mdm_value_masked)
+                    rawValue is String || rawValue is Number || rawValue is Boolean -> rawValue.toString()
+                    else -> rawValue.javaClass.simpleName
+                }
+                val value = if (key in source.managed) displayValue
+                else getString(R.string.mdm_value_invalid, displayValue)
+                add(getString(R.string.mdm_value, key.name, value))
+            }
+            val unknownKeys = values.keys - KioskSetting.entries.map { it.name }.toSet()
+            for (key in unknownKeys.sorted()) {
+                add(getString(R.string.mdm_unknown_key, key))
+            }
+        }.joinToString("\n")
     }
 
     private fun saveSettingsAndOpenWebView() {

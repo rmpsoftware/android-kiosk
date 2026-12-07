@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.media.AudioManager
+import android.os.UserManager
 
 internal fun KioskSettings.applyVolume(context: Context) {
     val volume = audioVolume ?: return
@@ -19,12 +20,17 @@ internal class KioskSettingsStore(context: Context) {
     @Suppress("DEPRECATION")
     fun read(): KioskSettingsSource {
         val local = preferences.all
-        val managed = restrictions?.applicationRestrictions
+        val restrictionsBundle = restrictions?.applicationRestrictions
+        val rawManaged = restrictionsBundle?.let { bundle ->
+            (bundle.keySet() - UserManager.KEY_RESTRICTIONS_PENDING)
+                .associateWith { bundle.get(it) }
+        }.orEmpty()
         return KioskSettingsSource(
             local = readValues { local[it.name] },
-            managed = readValues { managed?.get(it.name) },
+            managed = readValues { rawManaged[it.name] },
             overrides = readValues { local[overrideKey(it)] },
-            managedConfigurationPresent = KioskSetting.entries.any { managed?.containsKey(it.name) == true },
+            managedConfigurationPresent = KioskSetting.entries.any { it.name in rawManaged },
+            rawManaged = rawManaged,
         )
     }
 

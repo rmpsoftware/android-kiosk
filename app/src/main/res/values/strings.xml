@@ -22,6 +22,12 @@
     <string name="print_config_invalid">Kiosk-Token, Standort und Drucker-Konfiguration prüfen.</string>
     <string name="diagnostic_mode">Unsafe-Mode (Printerbridge deaktiviert)</string>
     <string name="advanced_features_disabled">Erweiterte Funktionalität deaktivieren</string>
+    <string name="mdm_configuration_received">MDM-App-Konfiguration empfangen. Die gelieferten Werte stehen unter den Eingabefeldern.</string>
+    <string name="mdm_value">%1$s = %2$s</string>
+    <string name="mdm_value_empty">(leer)</string>
+    <string name="mdm_value_masked">•••• (gesetzt)</string>
+    <string name="mdm_value_invalid">%1$s (ungültiger Wert oder Typ)</string>
+    <string name="mdm_unknown_key">%1$s (unbekannter Schlüssel)</string>
     <string name="reset_overrides">Lokale Überschreibungen zurücksetzen</string>
     <string name="overrides_reset_preview">Vorgaben geladen. Mit „Open URL“ übernehmen.</string>
     <string name="settings_save_error">Einstellungen konnten nicht gespeichert werden.</string>

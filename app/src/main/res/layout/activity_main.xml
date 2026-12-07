@@ -24,17 +24,28 @@
         android:paddingEnd="24dp"
         android:paddingBottom="24dp">
 
-        <!-- Title -->
+        <TextView
+            android:id="@+id/tvManagedConfiguration"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:text="@string/mdm_configuration_received"
+            android:textAppearance="?attr/textAppearanceSubtitle2"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
 
         <!-- URL -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/txtUrl"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:hint="@string/url_hint"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent">
+            app:layout_constraintTop_toBottomOf="@id/tvManagedConfiguration"
+            app:layout_goneMarginTop="0dp">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:layout_width="match_parent"
@@ -225,6 +236,17 @@
                 android:maxLines="1" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <TextView
+            android:id="@+id/tvManagedValues"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textAppearance="?attr/textAppearanceCaption"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/sbAudioVolume" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btResetOverrides"
             style="?attr/materialButtonOutlinedStyle"
@@ -235,7 +257,7 @@
             android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/sbAudioVolume" />
+            app:layout_constraintTop_toBottomOf="@id/tvManagedValues" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btOpenUrl"

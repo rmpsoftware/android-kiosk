@@ -65,6 +65,7 @@ internal data class KioskSettingsSource(
     val managed: Map<KioskSetting, Any>,
     val overrides: Map<KioskSetting, Any>,
     val managedConfigurationPresent: Boolean = managed.isNotEmpty(),
+    val rawManaged: Map<String, Any?> = emptyMap(),
 ) {
     val requiresSettingsPin: Boolean
         get() = managedConfigurationPresent || effective().pin.isNotEmpty()
